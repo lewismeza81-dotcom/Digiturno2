@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Digiturno · Vitalsalud del Caribe I.P.S.</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--blue:#173b9b;--blue2:#0d63b7;--green:#79bd2b;--light:#f4f8fc}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;font-family:Arial,Helvetica,sans-serif;background:var(--light);color:#182235}
+body{display:flex;justify-content:center}.app{width:100%;min-height:100vh}
+.header{background:#fff;border-bottom:5px solid var(--green);display:flex;justify-content:center;align-items:center;padding:12px 24px}
+.logo{display:block;width:min(520px,72vw);max-height:150px;object-fit:contain}
+.main{width:min(1250px,96vw);margin:20px auto}
+.status{padding:10px 14px;border-radius:10px;text-align:center;font-weight:700;margin-bottom:14px;background:#e8eef8;color:var(--blue)}
+.status.ok{background:#eaf7e1;color:#26751f}.status.bad{background:#ffe8e8;color:#a51e1e}
+.screen{background:#fff;border:1px solid #dce5ef;border-radius:20px;box-shadow:0 8px 30px #19345c18;padding:24px}
+.label{text-align:center;color:var(--blue);font-size:clamp(24px,3vw,42px);font-weight:800;letter-spacing:1px}
+.number{text-align:center;color:var(--blue);font-size:clamp(120px,25vw,300px);font-weight:900;line-height:.82;margin:34px 0 22px}
+.message{text-align:center;font-size:clamp(20px,3vw,34px);font-weight:700;color:#303b4d}
+.controls{display:flex;justify-content:center;align-items:center;gap:12px;flex-wrap:wrap;margin:22px 0}
+button{border:0;border-radius:12px;padding:16px 24px;font-size:20px;font-weight:800;cursor:pointer;background:var(--blue2);color:white}
+button.green{background:var(--green)}button.gray{background:#475569}button.red{background:#b42318}
+input{width:120px;padding:14px;border-radius:10px;border:1px solid #b8c5d6;background:#fff;color:#111;font-size:23px;text-align:center}
+.setup{background:#fff;border:1px solid #dce5ef;border-radius:16px;padding:18px;margin-bottom:16px}
+.setup h2{margin:0 0 8px;color:var(--blue);font-size:20px}.setup p{color:#5e6b7e}
+.setup input.text{width:min(100%,650px);font-size:16px;text-align:left}
+.small{font-size:14px;color:#66758a;line-height:1.5;text-align:center}.hidden{display:none!important}
+.tv .header{padding:8px 20px}.tv .logo{width:min(500px,55vw);max-height:120px}
+.tv .main{width:96vw;margin:12px auto}.tv .screen{padding:22px 20px;min-height:calc(100vh - 165px);display:flex;flex-direction:column;justify-content:center}
+.tv .number{font-size:clamp(160px,31vw,390px);margin:45px 0}.tv .message{font-size:clamp(24px,3vw,42px)}
+.tv .controls,.tv .setup,.tv .small{display:none}.tv .status{margin:8px auto;max-width:600px}
+</style>
+</head>
+<body>
+<div class="app">
+<header class="header"><img src="logo-vitalsalud.png" class="logo" alt="Vitalsalud del Caribe I.P.S."></header>
+<div class="main">
+<div id="setup" class="setup">
+<h2>Configuración de conexión</h2>
+<p>Pega la URL de Supabase y tu <b>Publishable key</b>. No uses una service_role/secret key.</p>
+<div class="controls">
+<input id="url" class="text" placeholder="https://xxxxxxxx.supabase.co">
+<input id="key" class="text" type="password" placeholder="Publishable key">
+<button onclick="connect()">Conectar</button>
+</div>
+</div>
+<div id="status" class="status">Sin conectar</div>
+<section class="screen">
+<div class="label">TURNO ACTUAL</div>
+<div id="number" class="number">01</div>
+<div class="message">Por favor, acérquese al punto de atención.</div>
+</section>
+<div id="controls" class="controls">
+<button onclick="change(-1)">− Anterior</button>
+<input id="manual" type="number" min="1" max="99" value="1">
+<button onclick="setManual()">Establecer</button>
+<button class="green" onclick="nextTurn()">▶ Siguiente turno</button>
+<button class="red" onclick="resetTurn()">Reiniciar</button>
+</div>
+<div id="extra" class="controls">
+<button class="gray" onclick="enterTV()">📺 Modo TV</button>
+<button class="gray" onclick="announceHere()">🔊 Probar anuncio</button>
+</div>
+<div id="help" class="small">El computador controla el turno. El Samsung debe abrir esta misma página. Al cambiar el turno, el TV recibe el evento y anuncia el nuevo número por voz.</div>
+</div></div>
+<script>
+let sb=null,channel=null,n=1,connected=false;
+const fmt=x=>String(Math.max(1,Math.min(99,Number(x)||1))).padStart(2,'0');
+function render(){document.getElementById('number').textContent=fmt(n);document.getElementById('manual').value=n}
+function setStatus(t,g=true){let e=document.getElementById('status');e.textContent=t;e.className='status '+(g?'ok':'bad')}
+async function connect(){
+ const u=document.getElementById('url').value.trim(),k=document.getElementById('key').value.trim();
+ if(!u||!k){setStatus('Faltan la URL y la Publishable key.',false);return}
+ try{
+  sb=window.supabase.createClient(u,k);
+  channel=sb.channel('digiturno-vitalsalud');
+  channel.on('broadcast',{event:'turno'},({payload})=>{
+   if(payload&&Number.isFinite(Number(payload.numero))){
+    n=Number(payload.numero);render();
+    if(document.body.classList.contains('tv')&&payload.announce===true)announceTurn(n);
+   }
+  }).subscribe(async s=>{
+   if(s==='SUBSCRIBED'){connected=true;setStatus('● Conectado y sincronizado en tiempo real',true);await loadInitial()}
+   else if(s==='CHANNEL_ERROR'){connected=false;setStatus('Error de conexión con Supabase.',false)}
+  });
+ }catch(e){setStatus('No se pudo conectar: '+e.message,false)}
+}
+async function loadInitial(){
+ if(!sb)return;
+ const {data,error}=await sb.from('digiturno').select('numero').eq('id',1).maybeSingle();
+ if(!error&&data&&Number(data.numero)>0){n=Number(data.numero);render()}
+}
+async function publish(announce){
+ if(!connected||!sb||!channel){setStatus('Primero pulsa Conectar.',false);return}
+ const {error}=await sb.from('digiturno').upsert({id:1,numero:n,updated_at:new Date().toISOString()});
+ if(error){setStatus('No se pudo guardar el turno: '+error.message,false);return}
+ await channel.send({type:'broadcast',event:'turno',payload:{numero:n,announce:!!announce}});
+ render()
+}
+function nextTurn(){n=Math.min(99,n+1);publish(true)}
+function change(d){n=Math.max(1,Math.min(99,n+d));publish(true)}
+function setManual(){n=Math.max(1,Math.min(99,parseInt(document.getElementById('manual').value)||1));publish(true)}
+function resetTurn(){n=1;publish(true)}
+function announceTurn(num){
+ if(!('speechSynthesis'in window))return;
+ speechSynthesis.cancel();
+ let u=new SpeechSynthesisUtterance('Turno '+fmt(num)+'. Por favor, acérquese al punto de atención.');
+ u.lang='es-CO';u.rate=.9;u.pitch=1;speechSynthesis.speak(u)
+}
+function announceHere(){announceTurn(n)}
+function enterTV(){
+ document.body.classList.add('tv');
+ document.getElementById('controls').classList.add('hidden');
+ document.getElementById('extra').classList.add('hidden');
+ document.getElementById('setup').classList.add('hidden');
+ document.getElementById('help').classList.add('hidden');
+ try{document.documentElement.requestFullscreen?.()}catch(e){}
+}
+render();
+</script>
+</body></html>
